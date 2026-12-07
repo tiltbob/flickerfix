@@ -54,7 +54,7 @@ timeout "$TIMEOUT" qemu-system-x86_64 \
 	-device nvme,drive=disk,serial=flickerfix,bootindex=0 \
 	-vga none -device virtio-vga \
 	-display none -serial null -monitor none ${QEMU_EXTRA:-} ||
-	{ echo "FAIL: QEMU did not finish within ${TIMEOUT}s (exit $?)"; exit 1; }
+	{ echo "FAIL: QEMU did not finish within ${TIMEOUT}s (exit $?)"; HUNG=1; }
 
 dd if="$WORK/disk.img" of="$WORK/esp-after.img" bs=1M skip=1 count=$ESP_MB status=none
 mkdir "$WORK/out"
@@ -70,11 +70,13 @@ for tarball in "$WORK"/out/results/*.tar.gz; do
 	echo "-- summary.txt"; tar -xzOf "$tarball" --wildcards '*/summary.txt'
 	tar -xzOf "$tarball" --wildcards '*/cycles.csv' 2>/dev/null | sed 's/^/   /'
 	tar -xzOf "$tarball" --wildcards '*/compositor.log' 2>/dev/null |
-		grep -iE 'renderer|backend|error|exited' | head -n 12 | sed 's/^/   compositor: /'
+		grep -iE 'renderer|backend|error|exited|===' | tail -n 25 | sed 's/^/   compositor: /'
 	tar -xzOf "$tarball" --wildcards '*/summary.txt' | grep -q '^verdict:' && status=0
 	if [ -n "${KEEP:-}" ]; then
 		mkdir -p "$KEEP" && cp "$tarball" "$KEEP/" && echo "Copied to $KEEP/${tarball##*/}"
 	fi
 done
+# After a hang, whatever was saved before it is still worth showing.
+[ -n "${HUNG:-}" ] && exit 1
 [ $status -eq 0 ] && echo "PASS: binary booted and saved a result tarball"
 exit $status

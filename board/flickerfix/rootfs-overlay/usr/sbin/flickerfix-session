@@ -14,9 +14,13 @@ export LIBSEAT_BACKEND=builtin		# we are root; no seat daemon needed
 export WLR_LIBINPUT_NO_DEVICES=1	# do not fail without a keyboard
 export FLICKERFIX_COMPOSITOR_LOG=$LOG
 export HOME=/root
+export LANG=en_US.UTF-8		# the terminal refuses to start without UTF-8
 
 run_compositor() {	# run_compositor <label>
 	echo "=== compositor, $1 renderer ===" >> "$LOG"
+	# If the test has not started 30 s from now, the compositor or the
+	# terminal is stuck: stop it so that the next method gets its turn.
+	( sleep 30; [ -e "$MARK" ] || killall cage foot 2>/dev/null ) &
 	# -s: allow VT switching, -D: debug log (names the renderer in use)
 	cage -s -D -- foot -f "DejaVu Sans Mono:size=11" /usr/sbin/flickerfix-test \
 		>> "$LOG" 2>&1
