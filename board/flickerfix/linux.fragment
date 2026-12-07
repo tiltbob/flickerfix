@@ -60,3 +60,9 @@ CONFIG_ACPI_BATTERY=y
 CONFIG_ACPI_THERMAL=y
 CONFIG_HWMON=y
 CONFIG_SENSORS_K10TEMP=y
+
+# Wayland compositor: input devices for libinput, and the virtio GPU so the
+# compositor path can be smoke-tested in QEMU.
+CONFIG_INPUT_EVDEV=y
+CONFIG_VIRTIO_PCI=y
+CONFIG_DRM_VIRTIO_GPU=y

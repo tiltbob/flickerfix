@@ -6,6 +6,11 @@
 # retrain it records the drive settings the training ended on and the
 # panel's own symbol error counters.
 #
+# It normally runs in a terminal inside a Wayland compositor (see
+# flickerfix-session) and turns the panel off and on through the compositor,
+# the way a desktop does. Without a compositor it blanks the framebuffer
+# console instead.
+#
 # The EFI binary this runs from is installed as EFI/flickerfix/*.efi on an
 # EFI system partition. Results are collected in RAM and saved as one
 # tarball, EFI/flickerfix/results/<run>.tar.gz, on that partition. The
@@ -18,6 +23,7 @@ IDLE_SECS=2
 SAVE_EVERY=10		# save the tarball every this many screen cycles
 END_ACTION=reboot	# reboot, poweroff or stay
 END_SECS=20
+CONNECTOR="eDP-*"		# which panel to test (glob on the connector name)
 
 # The kernel release ends in the variant name (CONFIG_LOCALVERSION).
 case $(uname -r) in
@@ -67,6 +73,7 @@ find_esp() {
 # Pack the run directory and put the tarball on the EFI system partition.
 save() {
 	[ -n "$ESP_DEV" ] || return 1
+	[ -f "${FLICKERFIX_COMPOSITOR_LOG:-}" ] && cp "$FLICKERFIX_COMPOSITOR_LOG" "$OUT/compositor.log"
 	tar -cf - -C "$WORK" "$RUN" | gzip > "$WORK/$RUN.tar.gz" || return 1
 	mount -t vfat "$ESP_DEV" "$ESP" || return 1
 	mkdir -p "$ESP/$ESP_DIR/results" &&
@@ -101,6 +108,7 @@ finish() {	# finish <message>
 }
 
 mount -t debugfs none /sys/kernel/debug 2>/dev/null
+: > /run/flickerfix-started	# tells flickerfix-session the test did start
 mkdir -p "$ESP" "$WORK"
 
 say "flickerfix test, $VARIANT kernel $(uname -r)"
@@ -128,13 +136,37 @@ OUT=$WORK/$RUN
 mkdir -p "$OUT/dmesg"
 CSV="$OUT/cycles.csv"
 
-EDP_DBG=$(ls -d /sys/kernel/debug/dri/*/eDP-* 2>/dev/null | head -n1)
-EDP_SYS=$(ls -d /sys/class/drm/card*-eDP-* 2>/dev/null | head -n1)
+EDP_DBG=$(ls -d /sys/kernel/debug/dri/*/$CONNECTOR 2>/dev/null | head -n1)
+EDP_SYS=$(ls -d /sys/class/drm/card*-$CONNECTOR 2>/dev/null | head -n1)
 AUX=
 if [ -n "$EDP_SYS" ]; then
 	AUX=$(ls -d "$EDP_SYS"/drm_dp_aux* 2>/dev/null | head -n1)
 	AUX=/dev/${AUX##*/}
 fi
+
+# How the panel is turned off and on.
+OUTPUT=${EDP_SYS##*/card[0-9]-}
+if [ -n "$WAYLAND_DISPLAY" ] && wlr-randr > /dev/null 2>&1; then
+	MODE=wayland
+else
+	MODE=console
+fi
+
+panel_off() {
+	if [ "$MODE" = wayland ]; then
+		wlr-randr --output "$OUTPUT" --off
+	else
+		echo 4 > "$FB_BLANK"
+	fi
+}
+
+panel_on() {
+	if [ "$MODE" = wayland ]; then
+		wlr-randr --output "$OUTPUT" --on
+	else
+		echo 0 > "$FB_BLANK"
+	fi
+}
 
 {
 	echo "variant:   $VARIANT"
@@ -148,6 +180,7 @@ fi
 	echo "connector: $EDP_SYS"
 	echo "debugfs:   $EDP_DBG"
 	echo "aux:       $AUX"
+	echo "mode:      $MODE (panel off/on through $([ "$MODE" = wayland ] && echo "the Wayland compositor, output $OUTPUT" || echo "the framebuffer console"))"
 	echo "esp:       $ESP_DEV"
 	echo "mem_sleep: $(cat /sys/power/mem_sleep 2>/dev/null)"
 	echo "power:     $(power) (ac online, battery %, battery status, hottest sensor C)"
@@ -164,7 +197,7 @@ fi
 save
 
 if [ -z "$EDP_DBG" ] || [ "$(cat "$EDP_SYS/status" 2>/dev/null)" != connected ]; then
-	echo "verdict: NO_PANEL (no connected eDP panel driven by amdgpu)" > "$OUT/summary.txt"
+	echo "verdict: NO_PANEL (no connected $CONNECTOR panel)" > "$OUT/summary.txt"
 	finish "No internal panel found on an AMD GPU. Nothing was tested."
 fi
 
@@ -246,9 +279,9 @@ i=1
 while [ "$i" -le "$DPMS_CYCLES" ]; do
 	off_ms=$(( 300 + $(od -An -N2 -tu2 /dev/urandom) % 3700 ))
 	idle
-	echo 4 > "$FB_BLANK"
+	panel_off
 	usleep $((off_ms * 1000))
-	echo 0 > "$FB_BLANK"
+	panel_on
 	measure dpms "$i" "$off_ms"
 	[ $((i % SAVE_EVERY)) -eq 0 ] && save
 	i=$((i + 1))
