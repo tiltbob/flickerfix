@@ -6,6 +6,7 @@
 #   tools/flickerfix.sh boot baseline     reboot into the baseline test, once
 #   tools/flickerfix.sh boot patched      reboot into the patched test, once
 #   tools/flickerfix.sh results           copy the result tarballs here
+#   tools/flickerfix.sh conf [KEY=VALUE]  show or set test settings; conf - clears
 #   tools/flickerfix.sh status            show what is installed
 #   tools/flickerfix.sh remove            delete everything again
 #
@@ -31,7 +32,7 @@ RELEASE_URL=https://github.com/$REPO/releases/download/latest
 DIR=EFI/flickerfix
 
 die() { echo "flickerfix: $*" >&2; exit 1; }
-usage() { sed -n '2,26s/^# \{0,1\}//p' "$0"; exit "${1:-1}"; }
+usage() { sed -n '2,27s/^# \{0,1\}//p' "$0"; exit "${1:-1}"; }
 
 [ $# -ge 1 ] || usage
 CMD=$1; shift
@@ -45,6 +46,7 @@ boot)
 	*) die "variant must be 'patched' or 'baseline', not '$VARIANT'" ;;
 	esac ;;
 install|results|status|remove) ;;
+conf) CONF_ARGS=$*; set -- ;;
 -h|--help|help) usage 0 ;;
 *) usage ;;
 esac
@@ -119,6 +121,31 @@ if [ "$CMD" = remove ]; then
 	done
 	$SUDO rm -rf "${ESP:?}/$DIR"
 	echo "Removed."
+	exit 0
+fi
+
+# --- conf ------------------------------------------------------------------
+
+if [ "$CMD" = conf ]; then
+	F="$ESP/$DIR/flickerfix.conf"
+	case $CONF_ARGS in
+	"")	;;
+	-)	$SUDO rm -f "$F" ;;
+	*)	for kv in $CONF_ARGS; do
+			case $kv in
+			[A-Z]*=*) ;;
+			*) die "settings look like KEY=VALUE, not '$kv'" ;;
+			esac
+		done
+		$SUDO mkdir -p "$ESP/$DIR"
+		printf '%s\n' $CONF_ARGS | $SUDO tee "$F" > /dev/null ;;
+	esac
+	if $SUDO test -f "$F"; then
+		echo "$F:"
+		$SUDO cat "$F" | sed 's/^/  /'
+	else
+		echo "No flickerfix.conf: the test uses its defaults."
+	fi
 	exit 0
 fi
 

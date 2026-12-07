@@ -20,6 +20,10 @@ DPMS_CYCLES=150
 SUSPEND_CYCLES=15
 MEASURE_SECS=3
 IDLE_SECS=2
+OFF_MIN_MS=300		# how long the panel stays off in a screen cycle:
+OFF_MAX_MS=4000		# a random time between these two
+SLEEP_MIN_SECS=5	# how long a suspend lasts: a random time between
+SLEEP_MAX_SECS=15	# these two
 SAVE_EVERY=10		# save the tarball every this many screen cycles
 END_ACTION=reboot	# reboot, poweroff or stay
 END_SECS=20
@@ -184,7 +188,7 @@ panel_on() {
 	echo "esp:       $ESP_DEV"
 	echo "mem_sleep: $(cat /sys/power/mem_sleep 2>/dev/null)"
 	echo "power:     $(power) (ac online, battery %, battery status, hottest sensor C)"
-	echo "settings:  DPMS_CYCLES=$DPMS_CYCLES SUSPEND_CYCLES=$SUSPEND_CYCLES MEASURE_SECS=$MEASURE_SECS IDLE_SECS=$IDLE_SECS"
+	echo "settings:  DPMS_CYCLES=$DPMS_CYCLES SUSPEND_CYCLES=$SUSPEND_CYCLES MEASURE_SECS=$MEASURE_SECS IDLE_SECS=$IDLE_SECS OFF_MS=$OFF_MIN_MS-$OFF_MAX_MS SLEEP_SECS=$SLEEP_MIN_SECS-$SLEEP_MAX_SECS"
 } > "$OUT/info.txt"
 [ -n "$EDP_SYS" ] && cp "$EDP_SYS/edid" "$OUT/edid.bin" 2>/dev/null
 dmesg -c > "$OUT/dmesg/boot.log"
@@ -277,10 +281,11 @@ measure() {	# measure <phase> <cycle> <off_ms>
 say "Panel: $EDP_SYS. Running $DPMS_CYCLES screen off/on cycles."
 i=1
 while [ "$i" -le "$DPMS_CYCLES" ]; do
-	off_ms=$(( 300 + $(od -An -N2 -tu2 /dev/urandom) % 3700 ))
+	off_ms=$(( OFF_MIN_MS + $(od -An -N4 -tu4 /dev/urandom) % (OFF_MAX_MS - OFF_MIN_MS + 1) ))
 	idle
 	panel_off
-	usleep $((off_ms * 1000))
+	# usleep cannot do long waits
+	sleep $((off_ms / 1000)); usleep $((off_ms % 1000 * 1000))
 	panel_on
 	measure dpms "$i" "$off_ms"
 	[ $((i % SAVE_EVERY)) -eq 0 ] && save
@@ -292,7 +297,7 @@ if [ "$SUSPEND_CYCLES" -gt 0 ]; then
 fi
 i=1
 while [ "$i" -le "$SUSPEND_CYCLES" ]; do
-	secs=$(( 5 + $(od -An -N1 -tu1 /dev/urandom) % 10 ))
+	secs=$(( SLEEP_MIN_SECS + $(od -An -N4 -tu4 /dev/urandom) % (SLEEP_MAX_SECS - SLEEP_MIN_SECS + 1) ))
 	echo "suspend $i: going to sleep for ${secs}s" >> "$OUT/progress.txt"
 	save		# a suspend that never returns must not lose the run
 	idle
