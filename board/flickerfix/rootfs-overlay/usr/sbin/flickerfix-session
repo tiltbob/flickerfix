@@ -15,11 +15,24 @@ export WLR_LIBINPUT_NO_DEVICES=1	# do not fail without a keyboard
 export FLICKERFIX_COMPOSITOR_LOG=$LOG
 export HOME=/root
 
-if command -v cage >/dev/null; then
+run_compositor() {	# run_compositor <label>
+	echo "=== compositor, $1 renderer ===" >> "$LOG"
 	# -s: allow VT switching, -D: debug log (names the renderer in use)
 	cage -s -D -- foot -f "DejaVu Sans Mono:size=11" /usr/sbin/flickerfix-test \
-		> "$LOG" 2>&1
+		>> "$LOG" 2>&1
 	echo "compositor exited with status $?" >> "$LOG"
+}
+
+: > "$LOG"
+if command -v cage >/dev/null; then
+	# GPU rendering first, as on a desktop. If that cannot start (no
+	# usable GPU driver), the same compositor with software rendering:
+	# it still drives the display through atomic KMS and page flips.
+	run_compositor GPU
+	if [ ! -e "$MARK" ]; then
+		export WLR_RENDERER=pixman
+		run_compositor software
+	fi
 fi
 
 # The test reboots the machine itself when it finishes. Getting here means
