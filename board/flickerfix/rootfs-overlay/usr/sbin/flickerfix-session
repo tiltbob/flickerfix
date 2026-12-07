@@ -42,6 +42,11 @@ fi
 # The test reboots the machine itself when it finishes. Getting here means
 # the compositor ended first; if the test never started, run it on the
 # console.
+if [ -e /run/flickerfix-want-console ]; then
+	rm -f /run/flickerfix-want-console
+	sleep 2
+	exec /usr/sbin/flickerfix-test
+fi
 if [ ! -e "$MARK" ]; then
 	echo "The Wayland compositor did not start; running on the console."
 	exec /usr/sbin/flickerfix-test
