@@ -24,6 +24,9 @@ OFF_MIN_MS=300		# how long the panel stays off in a screen cycle:
 OFF_MAX_MS=4000		# a random time between these two
 SLEEP_MIN_SECS=5	# how long a suspend lasts: a random time between
 SLEEP_MAX_SECS=15	# these two
+COMPOSITOR=yes		# no: run on the framebuffer console (10 bpc, HBR3)
+SWITCH_CYCLES=0		# console mode only: cycles that start and stop the
+SWITCH_HOLD_SECS=3	# compositor, so the link goes HBR3 -> HBR2 -> HBR3
 SAVE_EVERY=10		# save the tarball every this many screen cycles
 END_ACTION=reboot	# reboot, poweroff or stay
 END_SECS=20
@@ -135,6 +138,16 @@ else
 	say "ERROR: no partition with $ESP_DIR found. Nothing will be saved."
 	sleep 20
 fi
+
+# Asked to run on the console but started inside the compositor: stop the
+# compositor; flickerfix-session then starts this script again on the console.
+if [ "$COMPOSITOR" = no ] && [ -n "$WAYLAND_DISPLAY" ]; then
+	: > /run/flickerfix-want-console
+	killall cage
+	sleep 10
+	exit 0
+fi
+
 RUN=flickerfix-run-$(printf '%03d' $n)-$VARIANT
 OUT=$WORK/$RUN
 mkdir -p "$OUT/dmesg"
@@ -188,7 +201,7 @@ panel_on() {
 	echo "esp:       $ESP_DEV"
 	echo "mem_sleep: $(cat /sys/power/mem_sleep 2>/dev/null)"
 	echo "power:     $(power) (ac online, battery %, battery status, hottest sensor C)"
-	echo "settings:  DPMS_CYCLES=$DPMS_CYCLES SUSPEND_CYCLES=$SUSPEND_CYCLES MEASURE_SECS=$MEASURE_SECS IDLE_SECS=$IDLE_SECS OFF_MS=$OFF_MIN_MS-$OFF_MAX_MS SLEEP_SECS=$SLEEP_MIN_SECS-$SLEEP_MAX_SECS"
+	echo "settings:  DPMS_CYCLES=$DPMS_CYCLES SUSPEND_CYCLES=$SUSPEND_CYCLES MEASURE_SECS=$MEASURE_SECS IDLE_SECS=$IDLE_SECS OFF_MS=$OFF_MIN_MS-$OFF_MAX_MS SLEEP_SECS=$SLEEP_MIN_SECS-$SLEEP_MAX_SECS COMPOSITOR=$COMPOSITOR SWITCH_CYCLES=$SWITCH_CYCLES"
 } > "$OUT/info.txt"
 [ -n "$EDP_SYS" ] && cp "$EDP_SYS/edid" "$OUT/edid.bin" 2>/dev/null
 dmesg -c > "$OUT/dmesg/boot.log"
@@ -218,7 +231,7 @@ errors() {	# errors : symbol error count per lane, "e0 e1 e2 e3"
 	     "$(( (0x$6 << 8 | 0x$5) & 0x7fff )) $(( (0x$8 << 8 | 0x$7) & 0x7fff ))"
 }
 
-echo "phase,cycle,off_ms,retrained,vs,pe,early_sync,lane_status,err0,err1,err2,err3,psr_before,psr_after,lt_trace,ac,bat_pct,bat_status,temp_c" > "$CSV"
+echo "phase,cycle,off_ms,retrained,vs,pe,early_sync,lane_status,err0,err1,err2,err3,psr_before,psr_after,lt_trace,ac,bat_pct,bat_status,temp_c,rate" > "$CSV"
 
 psr_state() {	# PSR state of the panel as the driver sees it (0 = inactive)
 	tr -d '\0\n' 2>/dev/null < "$EDP_DBG/psr_state" || echo -1
@@ -244,7 +257,7 @@ busy() {	# busy <seconds>
 }
 
 measure() {	# measure <phase> <cycle> <off_ms>
-	local log phy vs pe retrained early status e psr_after trace
+	local log phy vs pe retrained early status e psr_after trace rate
 	log="$OUT/dmesg/$1-$(printf '%03d' "$2").log"
 	sleep 2
 	dmesg -c > "$log"
@@ -266,6 +279,8 @@ measure() {	# measure <phase> <cycle> <off_ms>
 		-e 's/.*0x00103 AUX <- (ret=  4) \(..\).*/w\1/p' \
 		-e 's/.*0x00102 AUX <- (ret=  5) \(..\) \(..\).*/p\1.\2/p' "$log" |
 		tr '\n' '>' | sed 's/>$//')
+	# Link rate and lane count of the last training, e.g. HBR3x4.
+	rate=$(sed -n 's/.*\] \([A-Z0-9.]*x[0-9]\) [A-Za-z ]* VS=[0-9].*/\1/p' "$log" | tail -n1)
 	phy=$(tr -d '\0' < "$EDP_DBG/phy_settings" 2>/dev/null)
 	set -- $1 $2 $3 $phy
 	vs=${4:--1}; pe=${5:--1}
@@ -274,9 +289,28 @@ measure() {	# measure <phase> <cycle> <off_ms>
 	errors > /dev/null			# reading clears the counters
 	busy "$MEASURE_SECS"
 	e=$(errors | tr ' ' ',')
-	echo "$1,$2,$3,$retrained,$vs,$pe,$early,$status,$e,$PSR_BEFORE,$psr_after,$trace,$(power)" >> "$CSV"
-	say "$1 $2: trained VS=$vs PE=$pe  errors/lane: $e"
+	echo "$1,$2,$3,$retrained,$vs,$pe,$early,$status,$e,$PSR_BEFORE,$psr_after,$trace,$(power),$rate" >> "$CSV"
+	say "$1 $2: trained $rate VS=$vs PE=$pe  errors/lane: $e"
 }
+
+# Link rate switching. On the console the panel runs at 10 bpc and the link
+# trains at HBR3; under the compositor it runs at 8 bpc and trains at HBR2,
+# where it normally settles at pre-emphasis 1. Starting and stopping the
+# compositor makes the link go HBR3 -> HBR2 -> HBR3. Each row describes the
+# HBR3 training that follows; its trace holds both trainings.
+if [ "$SWITCH_CYCLES" -gt 0 ] && [ "$MODE" = console ] && command -v cage > /dev/null; then
+	say "Running $SWITCH_CYCLES link rate switch cycles."
+	i=1
+	while [ "$i" -le "$SWITCH_CYCLES" ]; do
+		idle
+		timeout -s KILL $((SWITCH_HOLD_SECS + 30)) \
+			cage -- sleep "$SWITCH_HOLD_SECS" > /dev/null 2>&1
+		measure switch "$i" 0
+		[ $((i % SAVE_EVERY)) -eq 0 ] && save
+		i=$((i + 1))
+	done
+	save
+fi
 
 say "Panel: $EDP_SYS. Running $DPMS_CYCLES screen off/on cycles."
 i=1
@@ -316,7 +350,10 @@ awk -F, -v variant="$VARIANT" '
 NR > 1 {
 	n++
 	if ($4 > 0) trained++
-	if ($6 >= 0 && $6 < 2) lowpe++
+	# Pre-emphasis 1 is where HBR2 normally settles; it is only a fault
+	# at HBR3 (or when the rate is unknown).
+	if ($6 >= 0 && $6 < 2) { if ($20 ~ /^HBR2/ || $20 ~ /^HBR[^3]/ || $20 ~ /^RBR/) lowok++; else lowpe++ }
+	rates[$20]++
 	if ($7 > 0) early++
 	if ($9 + $10 + $11 + $12 > 10) errs++
 	if ($9 < 0) noread++
@@ -331,14 +368,16 @@ NR > 1 {
 	for (j = 1; j < k; j++)
 		if (step[j] == "w09") {
 			pe1++
-			if (substr(step[j + 1], 2, 1) == "7") lane0++
+			if (substr(step[j + 1], 2, 1) == "7" && $20 ~ /^HBR3/ && $1 != "switch") lane0++
 		}
 }
 END {
 	printf "variant:                        %s\n", variant
 	printf "cycles run:                     %d\n", n
 	printf "cycles that retrained the link: %d\n", trained
-	printf "ended below pre-emphasis 2:     %d\n", lowpe
+	printf "ended below level 2 at HBR3:    %d\n", lowpe
+	printf "ended at level 1 below HBR3:    %d (normal)\n", lowok
+	for (r in rates) printf "trainings at %-8s          %d\n", (r == "" ? "unknown" : r) ":", rates[r]
 	printf "early-sync signature seen:      %d\n", early
 	printf "cycles with link errors:        %d\n", errs
 	printf "cycles without error readout:   %d\n", noread
@@ -347,13 +386,13 @@ END {
 	printf "battery %% first/last cycle:     %s / %s\n", bat0, bat1
 	printf "hottest sensor, min/max C:      %s / %s\n", tmin, tmax
 	printf "trainings that tried level 1:   %d\n", pe1
-	printf "  lane 0 equalized at level 1:  %d\n", lane0
+	printf "  lane 0 equalized there, HBR3: %d\n", lane0
 	if (n == 0 || trained == 0)
 		v = "INCONCLUSIVE (the link was never retrained)"
 	else if (lowpe > 0 || errs > 0)
 		v = "BAD (weak training or link errors seen)"
 	else
-		v = "GOOD (every training ended at level 2 or above, no link errors)"
+		v = "GOOD (no HBR3 training ended below level 2, no link errors)"
 	printf "verdict: %s\n", v
 }' "$CSV" > "$OUT/summary.txt"
 
