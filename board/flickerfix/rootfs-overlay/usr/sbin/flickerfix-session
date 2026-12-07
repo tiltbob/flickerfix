@@ -1,0 +1,51 @@
+#!/bin/sh
+# Start the test inside a Wayland compositor, as on an installed desktop:
+# cage (wlroots) drives the panel through atomic KMS with GPU rendering,
+# and the test runs in a terminal window on it. If the compositor cannot
+# start, the test runs on the bare framebuffer console instead.
+
+MARK=/run/flickerfix-started
+LOG=/run/flickerfix-compositor.log
+
+export XDG_RUNTIME_DIR=/run/user/0
+mkdir -p "$XDG_RUNTIME_DIR"
+chmod 700 "$XDG_RUNTIME_DIR"
+export LIBSEAT_BACKEND=builtin		# we are root; no seat daemon needed
+export WLR_LIBINPUT_NO_DEVICES=1	# do not fail without a keyboard
+export FLICKERFIX_COMPOSITOR_LOG=$LOG
+export HOME=/root
+export LANG=en_US.UTF-8		# the terminal refuses to start without UTF-8
+
+run_compositor() {	# run_compositor <label>
+	echo "=== compositor, $1 renderer ===" >> "$LOG"
+	# If the test has not started 30 s from now, the compositor or the
+	# terminal is stuck: stop it so that the next method gets its turn.
+	( sleep 30; [ -e "$MARK" ] || killall cage foot 2>/dev/null ) &
+	# -s: allow VT switching, -D: debug log (names the renderer in use)
+	cage -s -D -- foot -f "DejaVu Sans Mono:size=11" /usr/sbin/flickerfix-test \
+		>> "$LOG" 2>&1
+	echo "compositor exited with status $?" >> "$LOG"
+}
+
+: > "$LOG"
+if command -v cage >/dev/null; then
+	# GPU rendering first, as on a desktop. If that cannot start (no
+	# usable GPU driver), the same compositor with software rendering:
+	# it still drives the display through atomic KMS and page flips.
+	run_compositor GPU
+	if [ ! -e "$MARK" ]; then
+		export WLR_RENDERER=pixman
+		run_compositor software
+	fi
+fi
+
+# The test reboots the machine itself when it finishes. Getting here means
+# the compositor ended first; if the test never started, run it on the
+# console.
+if [ ! -e "$MARK" ]; then
+	echo "The Wayland compositor did not start; running on the console."
+	exec /usr/sbin/flickerfix-test
+fi
+echo "The compositor ended before the test did. See $LOG."
+sleep 60
+reboot -f

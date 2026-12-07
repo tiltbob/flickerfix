@@ -103,8 +103,14 @@ forced power-off finds it unmounted. No other partition is mounted.
 
 ## What the test does
 
+The test runs in a terminal inside a Wayland compositor (cage, on wlroots,
+rendering on the GPU through Mesa radeonsi), so the panel is driven the way
+a desktop drives it. If the compositor cannot start, the test runs on the
+framebuffer console instead; `info.txt` says which mode ran and
+`compositor.log` says why.
+
 `board/flickerfix/rootfs-overlay/usr/sbin/flickerfix-test` turns the panel
-off and on (framebuffer blank, then suspend/resume). Each cycle makes the
+off and on (through the compositor, then suspend/resume). Each cycle makes the
 driver retrain the eDP link. After each retrain it records:
 
 - the voltage swing and pre-emphasis the training ended on
