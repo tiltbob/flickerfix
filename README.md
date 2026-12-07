@@ -66,6 +66,7 @@ On the affected laptop, from a checkout of this repository:
 tools/flickerfix.sh install         # download both binaries, sign them
 tools/flickerfix.sh boot baseline   # reboot into one test (or: boot patched)
 tools/flickerfix.sh results         # afterwards: copy the result tarballs here
+tools/flickerfix.sh conf KEY=VALUE  # change test settings (conf - clears them)
 tools/flickerfix.sh status          # what is installed, which results exist
 tools/flickerfix.sh remove          # delete binaries, results, boot entries
 ```
@@ -85,8 +86,9 @@ EDID and machine details, so do not post it publicly.
 
 `install -n` installs unsigned (Secure Boot must be off), `install -f <dir>`
 installs a local build. An optional `EFI/flickerfix/flickerfix.conf` on the
-partition sets the cycle counts (`DPMS_CYCLES`, `SUSPEND_CYCLES`,
-`MEASURE_SECS`, `IDLE_SECS`) and what happens at the end
+partition sets the cycle counts (`DPMS_CYCLES`, `SUSPEND_CYCLES`, `MEASURE_SECS`,
+`IDLE_SECS`), how long the panel stays off (`OFF_MIN_MS`, `OFF_MAX_MS`,
+`SLEEP_MIN_SECS`, `SLEEP_MAX_SECS`) and what happens at the end
 (`END_ACTION=reboot|poweroff|stay`).
 
 ## What the binary is
