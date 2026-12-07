@@ -146,7 +146,7 @@ fi
 
 # How the panel is turned off and on.
 OUTPUT=${EDP_SYS##*/card[0-9]-}
-if [ -n "$WAYLAND_DISPLAY" ] && wlr-randr > /dev/null 2>&1; then
+if [ -n "$WAYLAND_DISPLAY" ] && timeout 10 wlr-randr > /dev/null 2>&1; then
 	MODE=wayland
 else
 	MODE=console
@@ -154,7 +154,7 @@ fi
 
 panel_off() {
 	if [ "$MODE" = wayland ]; then
-		wlr-randr --output "$OUTPUT" --off
+		timeout 10 wlr-randr --output "$OUTPUT" --off
 	else
 		echo 4 > "$FB_BLANK"
 	fi
@@ -162,7 +162,7 @@ panel_off() {
 
 panel_on() {
 	if [ "$MODE" = wayland ]; then
-		wlr-randr --output "$OUTPUT" --on
+		timeout 10 wlr-randr --output "$OUTPUT" --on
 	else
 		echo 0 > "$FB_BLANK"
 	fi
