@@ -243,11 +243,19 @@ if [ "$MODE" = console ] && [ -f "$BG" ] &&
    [ "$(cat /sys/class/graphics/fb0/bits_per_pixel 2>/dev/null)" = 32 ]; then
 	BG_ON=1
 fi
+echo "picture:   $([ -n "$BG_ON" ] && echo shown || echo "not shown") (framebuffer $(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null), $(cat /sys/class/graphics/fb0/bits_per_pixel 2>/dev/null) bpp, stride $(cat /sys/class/graphics/fb0/stride 2>/dev/null), $(ls -l /dev/fb0 2>&1 | cut -c1-10))" >> "$OUT/info.txt"
 
 show_bg() {
 	[ -n "$BG_ON" ] || return 0
-	cat "$BG" > /dev/fb0 2>/dev/null
-	printf '\033[1;1H'	# status text goes to the top line, over the picture
+	if ! dd if="$BG" of=/dev/fb0 bs=1M 2> /run/flickerfix-bg.err; then
+		# Say why once, then stop trying.
+		echo "picture:   drawing failed: $(tr '\n' ' ' < /run/flickerfix-bg.err)" >> "$OUT/info.txt"
+		BG_ON=
+		return 0
+	fi
+	# Status text goes on the top lines, over the picture: the result of
+	# the cycle before, then whatever this cycle prints.
+	printf '\033[1;1H%s\033[K\n\033[K' "$LAST_STATUS"
 }
 
 dpcd() {	# dpcd <offset> <count> : DPCD bytes as hex, space separated
@@ -318,7 +326,7 @@ measure() {	# measure <phase> <cycle> <off_ms>
 	# HBR2x4:pass:1/1>HBR3x4:pass:1/2
 	results=$(sed -n 's/.*\] \([A-Z0-9.]*x[0-9]\) \([A-Za-z ]*\) VS=\([0-9]\), PE=\([0-9]\).*/\1:\2:\3\/\4/p' "$log" |
 		tr ' ' '_' | tr '\n' '>' | sed 's/>$//')
-	phy=$(tr -d '\0' < "$EDP_DBG/phy_settings" 2>/dev/null)
+	phy=$(tr -d '\0' 2>/dev/null < "$EDP_DBG/phy_settings")
 	set -- $1 $2 $3 $phy
 	vs=${4:--1}; pe=${5:--1}
 	status=$(dpcd 0x202 6 | tr ' ' '_')
@@ -327,7 +335,8 @@ measure() {	# measure <phase> <cycle> <off_ms>
 	busy "$MEASURE_SECS"
 	e=$(errors | tr ' ' ',')
 	echo "$1,$2,$3,$retrained,$vs,$pe,$early,$status,$e,$PSR_BEFORE,$psr_after,$trace,$(power),$rate,$results" >> "$CSV"
-	say "$1 $2: ${results:-no training}  now VS=$vs PE=$pe  errors/lane: $e  (bad so far: $BAD_COUNT)"
+	LAST_STATUS="$1 $2 of $([ "$1" = dpms ] && echo "$DPMS_CYCLES" || echo "$SUSPEND_CYCLES"): ${results:-no training}  now VS=$vs PE=$pe  errors/lane: $e  (bad so far: $BAD_COUNT)"
+	say "$LAST_STATUS"
 
 	# A bad training: an HBR3 link below pre-emphasis 2, or link errors.
 	bad=
@@ -349,6 +358,7 @@ measure() {	# measure <phase> <cycle> <off_ms>
 	fi
 }
 BAD_COUNT=0
+LAST_STATUS=
 
 show_bg
 say "Panel: $EDP_SYS. Running $DPMS_CYCLES screen off/on cycles."
