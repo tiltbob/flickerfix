@@ -105,15 +105,23 @@ forced power-off finds it unmounted. No other partition is mounted.
 
 ## What the test does
 
-The test runs in a terminal inside a Wayland compositor (cage, on wlroots,
-rendering on the GPU through Mesa radeonsi), so the panel is driven the way
-a desktop drives it. If the compositor cannot start, the test runs on the
-framebuffer console instead; `info.txt` says which mode ran and
-`compositor.log` says why.
+The test runs on the framebuffer console. There the panel is driven at
+10 bpc and the eDP link trains at HBR3, the rate the flicker occurs at. A
+full-screen test picture (or `board/flickerfix/background.jpg`, if present at
+build time) is shown so that flicker can be seen.
 
 `board/flickerfix/rootfs-overlay/usr/sbin/flickerfix-test` turns the panel
-off and on (through the compositor, then suspend/resume). Each cycle makes the
-driver retrain the eDP link. After each retrain it records:
+off and on, 600 times by default at about 3.5 s per cycle. Each cycle makes
+the driver retrain the link. A bad training (an HBR3 link below pre-emphasis
+2, or link errors) stops the loop for 20 s with the picture up, is counted on
+screen and is written to `bad.txt` with its full kernel log.
+
+With `COMPOSITOR=yes` in `flickerfix.conf` the test runs in a terminal inside
+a Wayland compositor instead (cage on wlroots, GPU rendering). That drives
+the panel at 8 bpc, where the link trains at HBR2 and normally settles at
+pre-emphasis 1 without errors.
+
+After each retrain it records:
 
 - the voltage swing and pre-emphasis the training ended on
   (`phy_settings` in debugfs),
