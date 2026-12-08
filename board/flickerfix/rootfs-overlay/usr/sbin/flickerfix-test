@@ -185,6 +185,22 @@ panel_on() {
 	fi
 }
 
+# The compositor limits the connector to 8 bpc ("max bpc" property), and
+# that stays set after it exits: the console then keeps the HBR2 link the
+# compositor trained. Lift the limit again (0x10 = 16, the driver default
+# for eDP); it applies at the next modeset, so follow with a blank/unblank.
+console_full_depth() {
+	[ -e "$EDP_DBG/max_bpc" ] || return 0
+	echo 0x10 > "$EDP_DBG/max_bpc" 2>/dev/null
+}
+
+if [ "$MODE" = console ] && [ -e "$EDP_DBG/max_bpc" ]; then
+	# We may have been restarted out of the compositor (COMPOSITOR=no):
+	# bring the console link back to 10 bpc / HBR3 before the first cycle.
+	console_full_depth
+	echo 4 > "$FB_BLANK"; sleep 1; echo 0 > "$FB_BLANK"; sleep 2
+fi
+
 {
 	echo "variant:   $VARIANT"
 	echo "kernel:    $(uname -r) $(uname -v)"
@@ -231,7 +247,7 @@ errors() {	# errors : symbol error count per lane, "e0 e1 e2 e3"
 	     "$(( (0x$6 << 8 | 0x$5) & 0x7fff )) $(( (0x$8 << 8 | 0x$7) & 0x7fff ))"
 }
 
-echo "phase,cycle,off_ms,retrained,vs,pe,early_sync,lane_status,err0,err1,err2,err3,psr_before,psr_after,lt_trace,ac,bat_pct,bat_status,temp_c,rate" > "$CSV"
+echo "phase,cycle,off_ms,retrained,vs,pe,early_sync,lane_status,err0,err1,err2,err3,psr_before,psr_after,lt_trace,ac,bat_pct,bat_status,temp_c,rate,lt_results" > "$CSV"
 
 psr_state() {	# PSR state of the panel as the driver sees it (0 = inactive)
 	tr -d '\0\n' 2>/dev/null < "$EDP_DBG/psr_state" || echo -1
@@ -257,7 +273,7 @@ busy() {	# busy <seconds>
 }
 
 measure() {	# measure <phase> <cycle> <off_ms>
-	local log phy vs pe retrained early status e psr_after trace rate
+	local log phy vs pe retrained early status e psr_after trace rate results
 	log="$OUT/dmesg/$1-$(printf '%03d' "$2").log"
 	sleep 2
 	dmesg -c > "$log"
@@ -281,6 +297,10 @@ measure() {	# measure <phase> <cycle> <off_ms>
 		tr '\n' '>' | sed 's/>$//')
 	# Link rate and lane count of the last training, e.g. HBR3x4.
 	rate=$(sed -n 's/.*\] \([A-Z0-9.]*x[0-9]\) [A-Za-z ]* VS=[0-9].*/\1/p' "$log" | tail -n1)
+	# Every training of this cycle as rate:result:VS/PE, for example
+	# HBR2x4:pass:1/1>HBR3x4:pass:1/2
+	results=$(sed -n 's/.*\] \([A-Z0-9.]*x[0-9]\) \([A-Za-z ]*\) VS=\([0-9]\), PE=\([0-9]\).*/\1:\2:\3\/\4/p' "$log" |
+		tr ' ' '_' | tr '\n' '>' | sed 's/>$//')
 	phy=$(tr -d '\0' < "$EDP_DBG/phy_settings" 2>/dev/null)
 	set -- $1 $2 $3 $phy
 	vs=${4:--1}; pe=${5:--1}
@@ -289,15 +309,16 @@ measure() {	# measure <phase> <cycle> <off_ms>
 	errors > /dev/null			# reading clears the counters
 	busy "$MEASURE_SECS"
 	e=$(errors | tr ' ' ',')
-	echo "$1,$2,$3,$retrained,$vs,$pe,$early,$status,$e,$PSR_BEFORE,$psr_after,$trace,$(power),$rate" >> "$CSV"
-	say "$1 $2: trained $rate VS=$vs PE=$pe  errors/lane: $e"
+	echo "$1,$2,$3,$retrained,$vs,$pe,$early,$status,$e,$PSR_BEFORE,$psr_after,$trace,$(power),$rate,$results" >> "$CSV"
+	say "$1 $2: ${results:-no training}  now VS=$vs PE=$pe  errors/lane: $e"
 }
 
 # Link rate switching. On the console the panel runs at 10 bpc and the link
 # trains at HBR3; under the compositor it runs at 8 bpc and trains at HBR2,
-# where it normally settles at pre-emphasis 1. Starting and stopping the
-# compositor makes the link go HBR3 -> HBR2 -> HBR3. Each row describes the
-# HBR3 training that follows; its trace holds both trainings.
+# where it normally settles at pre-emphasis 1. Each cycle starts the
+# compositor (HBR2 training), stops it, lifts its 8 bpc limit and blanks
+# and unblanks the console (HBR3 training). lt_results lists every training
+# of the cycle; the other columns describe the state at its end.
 if [ "$SWITCH_CYCLES" -gt 0 ] && [ "$MODE" = console ] && command -v cage > /dev/null; then
 	say "Running $SWITCH_CYCLES link rate switch cycles."
 	i=1
@@ -305,6 +326,8 @@ if [ "$SWITCH_CYCLES" -gt 0 ] && [ "$MODE" = console ] && command -v cage > /dev
 		idle
 		timeout -s KILL $((SWITCH_HOLD_SECS + 30)) \
 			cage -- sleep "$SWITCH_HOLD_SECS" > /dev/null 2>&1
+		console_full_depth
+		echo 4 > "$FB_BLANK"; usleep 500000; echo 0 > "$FB_BLANK"
 		measure switch "$i" 0
 		[ $((i % SAVE_EVERY)) -eq 0 ] && save
 		i=$((i + 1))
@@ -354,6 +377,14 @@ NR > 1 {
 	# at HBR3 (or when the rate is unknown).
 	if ($6 >= 0 && $6 < 2) { if ($20 ~ /^HBR2/ || $20 ~ /^HBR[^3]/ || $20 ~ /^RBR/) lowok++; else lowpe++ }
 	rates[$20]++
+	# Any HBR3 training in the cycle that passed below pre-emphasis 2,
+	# even if a later training in the same cycle hid it.
+	m = split($21, res, ">")
+	for (j = 1; j <= m; j++) {
+		if (res[j] ~ /^HBR3x[0-9]:pass:[0-9]\/[01]$/) hbr3low++
+		if (res[j] ~ /^HBR3/) hbr3++
+		if (res[j] ~ /^HBR2/) hbr2++
+	}
 	if ($7 > 0) early++
 	if ($9 + $10 + $11 + $12 > 10) errs++
 	if ($9 < 0) noread++
@@ -376,6 +407,8 @@ END {
 	printf "cycles run:                     %d\n", n
 	printf "cycles that retrained the link: %d\n", trained
 	printf "ended below level 2 at HBR3:    %d\n", lowpe
+	printf "HBR3 trainings, all / below 2:  %d / %d\n", hbr3, hbr3low
+	printf "HBR2 trainings:                 %d\n", hbr2
 	printf "ended at level 1 below HBR3:    %d (normal)\n", lowok
 	for (r in rates) printf "trainings at %-8s          %d\n", (r == "" ? "unknown" : r) ":", rates[r]
 	printf "early-sync signature seen:      %d\n", early
@@ -389,7 +422,7 @@ END {
 	printf "  lane 0 equalized there, HBR3: %d\n", lane0
 	if (n == 0 || trained == 0)
 		v = "INCONCLUSIVE (the link was never retrained)"
-	else if (lowpe > 0 || errs > 0)
+	else if (lowpe > 0 || hbr3low > 0 || errs > 0)
 		v = "BAD (weak training or link errors seen)"
 	else
 		v = "GOOD (no HBR3 training ended below level 2, no link errors)"
