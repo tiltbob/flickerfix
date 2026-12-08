@@ -1,0 +1,1 @@
+source "$BR2_EXTERNAL_FLICKERFIX_PATH/package/flickerfix-anim/Config.in"

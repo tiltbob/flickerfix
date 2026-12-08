@@ -16,18 +16,19 @@
 # tarball, EFI/flickerfix/results/<run>.tar.gz, on that partition. The
 # partition is only mounted for the moment a tarball is written.
 
-DPMS_CYCLES=150
-SUSPEND_CYCLES=15
-MEASURE_SECS=3
-IDLE_SECS=2
+DPMS_CYCLES=600		# screen off/on cycles, about 3.5 s each
+SUSPEND_CYCLES=0	# suspend/resume cycles after them
+SETTLE_SECS=1		# wait after switching the panel on
+MEASURE_SECS=1		# how long link errors are counted
+IDLE_SECS=0		# idle time before the panel is switched off
 OFF_MIN_MS=300		# how long the panel stays off in a screen cycle:
-OFF_MAX_MS=4000		# a random time between these two
+OFF_MAX_MS=1500		# a random time between these two
 SLEEP_MIN_SECS=5	# how long a suspend lasts: a random time between
 SLEEP_MAX_SECS=15	# these two
-COMPOSITOR=yes		# no: run on the framebuffer console (10 bpc, HBR3)
-SWITCH_CYCLES=0		# console mode only: cycles that start and stop the
-SWITCH_HOLD_SECS=3	# compositor, so the link goes HBR3 -> HBR2 -> HBR3
-SAVE_EVERY=10		# save the tarball every this many screen cycles
+BAD_HOLD_SECS=20	# after a bad training: keep the picture up this long
+COMPOSITOR=no		# yes: run inside the Wayland compositor (8 bpc, HBR2)
+ANIMATE=yes		# scroll the picture; no: show it still
+SAVE_EVERY=50		# save the tarball every this many screen cycles
 END_ACTION=reboot	# reboot, poweroff or stay
 END_SECS=20
 CONNECTOR="eDP-*"		# which panel to test (glob on the connector name)
@@ -115,7 +116,6 @@ finish() {	# finish <message>
 }
 
 mount -t debugfs none /sys/kernel/debug 2>/dev/null
-: > /run/flickerfix-started	# tells flickerfix-session the test did start
 mkdir -p "$ESP" "$WORK"
 
 say "flickerfix test, $VARIANT kernel $(uname -r)"
@@ -139,14 +139,13 @@ else
 	sleep 20
 fi
 
-# Asked to run on the console but started inside the compositor: stop the
-# compositor; flickerfix-session then starts this script again on the console.
-if [ "$COMPOSITOR" = no ] && [ -n "$WAYLAND_DISPLAY" ]; then
-	: > /run/flickerfix-want-console
-	killall cage
-	sleep 10
+# The test starts on the console. Asked to run inside the compositor:
+# hand back to flickerfix-session, which starts this script again there.
+if [ "$COMPOSITOR" = yes ] && [ -z "$WAYLAND_DISPLAY" ] && [ -z "$FLICKERFIX_NO_COMPOSITOR" ]; then
+	: > /run/flickerfix-want-compositor
 	exit 0
 fi
+[ -n "$WAYLAND_DISPLAY" ] && : > /run/flickerfix-started-wayland
 
 RUN=flickerfix-run-$(printf '%03d' $n)-$VARIANT
 OUT=$WORK/$RUN
@@ -195,7 +194,7 @@ console_full_depth() {
 }
 
 if [ "$MODE" = console ] && [ -e "$EDP_DBG/max_bpc" ]; then
-	# We may have been restarted out of the compositor (COMPOSITOR=no):
+	# If the compositor ran before us (it could not start the test, say),
 	# bring the console link back to 10 bpc / HBR3 before the first cycle.
 	console_full_depth
 	echo 4 > "$FB_BLANK"; sleep 1; echo 0 > "$FB_BLANK"; sleep 2
@@ -217,7 +216,7 @@ fi
 	echo "esp:       $ESP_DEV"
 	echo "mem_sleep: $(cat /sys/power/mem_sleep 2>/dev/null)"
 	echo "power:     $(power) (ac online, battery %, battery status, hottest sensor C)"
-	echo "settings:  DPMS_CYCLES=$DPMS_CYCLES SUSPEND_CYCLES=$SUSPEND_CYCLES MEASURE_SECS=$MEASURE_SECS IDLE_SECS=$IDLE_SECS OFF_MS=$OFF_MIN_MS-$OFF_MAX_MS SLEEP_SECS=$SLEEP_MIN_SECS-$SLEEP_MAX_SECS COMPOSITOR=$COMPOSITOR SWITCH_CYCLES=$SWITCH_CYCLES"
+	echo "settings:  DPMS_CYCLES=$DPMS_CYCLES SUSPEND_CYCLES=$SUSPEND_CYCLES SETTLE_SECS=$SETTLE_SECS MEASURE_SECS=$MEASURE_SECS IDLE_SECS=$IDLE_SECS OFF_MS=$OFF_MIN_MS-$OFF_MAX_MS SLEEP_SECS=$SLEEP_MIN_SECS-$SLEEP_MAX_SECS COMPOSITOR=$COMPOSITOR"
 } > "$OUT/info.txt"
 [ -n "$EDP_SYS" ] && cp "$EDP_SYS/edid" "$OUT/edid.bin" 2>/dev/null
 dmesg -c > "$OUT/dmesg/boot.log"
@@ -233,6 +232,45 @@ if [ -z "$EDP_DBG" ] || [ "$(cat "$EDP_SYS/status" 2>/dev/null)" != connected ];
 	echo "verdict: NO_PANEL (no connected $CONNECTOR panel)" > "$OUT/summary.txt"
 	finish "No internal panel found on an AMD GPU. Nothing was tested."
 fi
+
+# A colourful full-screen picture, so that flicker is visible: on a black
+# console there is nothing to see. Console mode only, and only when the
+# framebuffer has the size and format the picture was made for. The console
+# repaints itself on unblank, so the picture is drawn again after each cycle.
+BG=/usr/share/flickerfix/background.bgrx
+BG_ON=
+if [ "$MODE" = console ] && [ -f "$BG" ] &&
+   [ "$(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null)" = 2880,1800 ] &&
+   [ "$(cat /sys/class/graphics/fb0/bits_per_pixel 2>/dev/null)" = 32 ]; then
+	BG_ON=1
+fi
+echo "picture:   $([ -n "$BG_ON" ] && echo shown || echo "not shown")$([ -n "$BG_ON" ] && [ "$ANIMATE" = yes ] && echo ", scrolling") (framebuffer $(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null), $(cat /sys/class/graphics/fb0/bits_per_pixel 2>/dev/null) bpp, stride $(cat /sys/class/graphics/fb0/stride 2>/dev/null), $(ls -l /dev/fb0 2>&1 | cut -c1-10))" >> "$OUT/info.txt"
+
+# With ANIMATE=yes a helper keeps scrolling the picture sideways below the
+# four text lines at the top (128 rows), so the panel shows moving content.
+ANIM_ON=
+if [ -n "$BG_ON" ] && [ "$ANIMATE" = yes ] && command -v flickerfix-anim > /dev/null; then
+	flickerfix-anim "$BG" 128 8 2> /run/flickerfix-anim.err &
+	ANIM_ON=1
+fi
+
+show_bg() {
+	[ -n "$BG_ON" ] || return 0
+	if [ -n "$ANIM_ON" ]; then
+		# The helper repaints the picture itself; only place the text.
+		printf '\033[1;1H%s\033[K\n\033[K\n\033[K\n\033[K\033[2;1H' "$LAST_STATUS"
+		return 0
+	fi
+	if ! dd if="$BG" of=/dev/fb0 bs=1M 2> /run/flickerfix-bg.err; then
+		# Say why once, then stop trying.
+		echo "picture:   drawing failed: $(tr '\n' ' ' < /run/flickerfix-bg.err)" >> "$OUT/info.txt"
+		BG_ON=
+		return 0
+	fi
+	# Status text goes on the top lines, over the picture: the result of
+	# the cycle before, then whatever this cycle prints.
+	printf '\033[1;1H%s\033[K\n\033[K\n\033[K\n\033[K\033[2;1H' "$LAST_STATUS"
+}
 
 dpcd() {	# dpcd <offset> <count> : DPCD bytes as hex, space separated
 	[ -c "$AUX" ] || return 0
@@ -256,7 +294,7 @@ psr_state() {	# PSR state of the panel as the driver sees it (0 = inactive)
 # Leave the screen alone for a moment, as on an idle desktop, so that PSR
 # can engage before the panel is turned off. Sets PSR_BEFORE.
 idle() {
-	sleep "$IDLE_SECS"
+	[ "$IDLE_SECS" -gt 0 ] && sleep "$IDLE_SECS"
 	PSR_BEFORE=$(psr_state)
 }
 
@@ -273,9 +311,10 @@ busy() {	# busy <seconds>
 }
 
 measure() {	# measure <phase> <cycle> <off_ms>
-	local log phy vs pe retrained early status e psr_after trace rate results
-	log="$OUT/dmesg/$1-$(printf '%03d' "$2").log"
-	sleep 2
+	local log phy vs pe retrained early status e psr_after trace rate results bad e2
+	log="$OUT/dmesg/$1-$(printf '%04d' "$2").log"
+	sleep "$SETTLE_SECS"
+	show_bg
 	dmesg -c > "$log"
 	# One "HBR3x4 pass VS=1, PE=2, DS=..." line per link training.
 	retrained=$(grep -c 'VS=[0-9]*, PE=[0-9]*' "$log")
@@ -301,7 +340,7 @@ measure() {	# measure <phase> <cycle> <off_ms>
 	# HBR2x4:pass:1/1>HBR3x4:pass:1/2
 	results=$(sed -n 's/.*\] \([A-Z0-9.]*x[0-9]\) \([A-Za-z ]*\) VS=\([0-9]\), PE=\([0-9]\).*/\1:\2:\3\/\4/p' "$log" |
 		tr ' ' '_' | tr '\n' '>' | sed 's/>$//')
-	phy=$(tr -d '\0' < "$EDP_DBG/phy_settings" 2>/dev/null)
+	phy=$(tr -d '\0' 2>/dev/null < "$EDP_DBG/phy_settings")
 	set -- $1 $2 $3 $phy
 	vs=${4:--1}; pe=${5:--1}
 	status=$(dpcd 0x202 6 | tr ' ' '_')
@@ -310,31 +349,32 @@ measure() {	# measure <phase> <cycle> <off_ms>
 	busy "$MEASURE_SECS"
 	e=$(errors | tr ' ' ',')
 	echo "$1,$2,$3,$retrained,$vs,$pe,$early,$status,$e,$PSR_BEFORE,$psr_after,$trace,$(power),$rate,$results" >> "$CSV"
-	say "$1 $2: ${results:-no training}  now VS=$vs PE=$pe  errors/lane: $e"
+	LAST_STATUS="$1 $2 of $([ "$1" = dpms ] && echo "$DPMS_CYCLES" || echo "$SUSPEND_CYCLES"): ${results:-no training}  now VS=$vs PE=$pe  errors/lane: $e  (bad so far: $BAD_COUNT)"
+	say "$LAST_STATUS"
+
+	# A bad training: an HBR3 link below pre-emphasis 2, or link errors.
+	bad=
+	case $rate in HBR3*) [ "$pe" -ge 0 ] && [ "$pe" -lt 2 ] && bad="HBR3 at PE $pe" ;; esac
+	case ">$results" in *">HBR3x"?":pass:"?"/"[01]*) bad=${bad:-"HBR3 training passed below PE 2"} ;; esac
+	set -- $1 $2 $(echo "$e" | tr ',' ' ')
+	[ $(( $3 + $4 + $5 + $6 )) -gt 10 ] && bad="${bad:+$bad, }link errors"
+	if [ -n "$bad" ]; then
+		BAD_COUNT=$((BAD_COUNT + 1))
+		say "*** BAD: $bad. Watch the picture for flicker ($BAD_HOLD_SECS s). ***"
+		errors > /dev/null
+		busy "$BAD_HOLD_SECS"
+		e2=$(errors | tr ' ' ',')
+		echo "$1 $2: $bad; results $results; now VS=$vs PE=$pe; errors/lane in ${MEASURE_SECS}s $e, in the following ${BAD_HOLD_SECS}s $e2; $(power)" >> "$OUT/bad.txt"
+		save
+		show_bg
+	elif [ "$2" -gt 3 ]; then
+		rm -f "$log"	# the CSV row holds the trace; full logs only for bad cycles
+	fi
 }
+BAD_COUNT=0
+LAST_STATUS=
 
-# Link rate switching. On the console the panel runs at 10 bpc and the link
-# trains at HBR3; under the compositor it runs at 8 bpc and trains at HBR2,
-# where it normally settles at pre-emphasis 1. Each cycle starts the
-# compositor (HBR2 training), stops it, lifts its 8 bpc limit and blanks
-# and unblanks the console (HBR3 training). lt_results lists every training
-# of the cycle; the other columns describe the state at its end.
-if [ "$SWITCH_CYCLES" -gt 0 ] && [ "$MODE" = console ] && command -v cage > /dev/null; then
-	say "Running $SWITCH_CYCLES link rate switch cycles."
-	i=1
-	while [ "$i" -le "$SWITCH_CYCLES" ]; do
-		idle
-		timeout -s KILL $((SWITCH_HOLD_SECS + 30)) \
-			cage -- sleep "$SWITCH_HOLD_SECS" > /dev/null 2>&1
-		console_full_depth
-		echo 4 > "$FB_BLANK"; usleep 500000; echo 0 > "$FB_BLANK"
-		measure switch "$i" 0
-		[ $((i % SAVE_EVERY)) -eq 0 ] && save
-		i=$((i + 1))
-	done
-	save
-fi
-
+show_bg
 say "Panel: $EDP_SYS. Running $DPMS_CYCLES screen off/on cycles."
 i=1
 while [ "$i" -le "$DPMS_CYCLES" ]; do
@@ -399,7 +439,7 @@ NR > 1 {
 	for (j = 1; j < k; j++)
 		if (step[j] == "w09") {
 			pe1++
-			if (substr(step[j + 1], 2, 1) == "7" && $20 ~ /^HBR3/ && $1 != "switch") lane0++
+			if (substr(step[j + 1], 2, 1) == "7" && $20 ~ /^HBR3/) lane0++
 		}
 }
 END {

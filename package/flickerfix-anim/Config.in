@@ -1,0 +1,5 @@
+config BR2_PACKAGE_FLICKERFIX_ANIM
+	bool "flickerfix-anim"
+	help
+	  Scrolls a full-screen picture across the framebuffer, so that
+	  the panel shows moving content while the link test runs.
