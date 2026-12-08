@@ -27,6 +27,7 @@ SLEEP_MIN_SECS=5	# how long a suspend lasts: a random time between
 SLEEP_MAX_SECS=15	# these two
 BAD_HOLD_SECS=20	# after a bad training: keep the picture up this long
 COMPOSITOR=no		# yes: run inside the Wayland compositor (8 bpc, HBR2)
+ANIMATE=yes		# scroll the picture; no: show it still
 SAVE_EVERY=50		# save the tarball every this many screen cycles
 END_ACTION=reboot	# reboot, poweroff or stay
 END_SECS=20
@@ -243,10 +244,23 @@ if [ "$MODE" = console ] && [ -f "$BG" ] &&
    [ "$(cat /sys/class/graphics/fb0/bits_per_pixel 2>/dev/null)" = 32 ]; then
 	BG_ON=1
 fi
-echo "picture:   $([ -n "$BG_ON" ] && echo shown || echo "not shown") (framebuffer $(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null), $(cat /sys/class/graphics/fb0/bits_per_pixel 2>/dev/null) bpp, stride $(cat /sys/class/graphics/fb0/stride 2>/dev/null), $(ls -l /dev/fb0 2>&1 | cut -c1-10))" >> "$OUT/info.txt"
+echo "picture:   $([ -n "$BG_ON" ] && echo shown || echo "not shown")$([ -n "$BG_ON" ] && [ "$ANIMATE" = yes ] && echo ", scrolling") (framebuffer $(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null), $(cat /sys/class/graphics/fb0/bits_per_pixel 2>/dev/null) bpp, stride $(cat /sys/class/graphics/fb0/stride 2>/dev/null), $(ls -l /dev/fb0 2>&1 | cut -c1-10))" >> "$OUT/info.txt"
+
+# With ANIMATE=yes a helper keeps scrolling the picture sideways below the
+# four text lines at the top (128 rows), so the panel shows moving content.
+ANIM_ON=
+if [ -n "$BG_ON" ] && [ "$ANIMATE" = yes ] && command -v flickerfix-anim > /dev/null; then
+	flickerfix-anim "$BG" 128 8 2> /run/flickerfix-anim.err &
+	ANIM_ON=1
+fi
 
 show_bg() {
 	[ -n "$BG_ON" ] || return 0
+	if [ -n "$ANIM_ON" ]; then
+		# The helper repaints the picture itself; only place the text.
+		printf '\033[1;1H%s\033[K\n\033[K\n\033[K\n\033[K\033[2;1H' "$LAST_STATUS"
+		return 0
+	fi
 	if ! dd if="$BG" of=/dev/fb0 bs=1M 2> /run/flickerfix-bg.err; then
 		# Say why once, then stop trying.
 		echo "picture:   drawing failed: $(tr '\n' ' ' < /run/flickerfix-bg.err)" >> "$OUT/info.txt"
@@ -255,7 +269,7 @@ show_bg() {
 	fi
 	# Status text goes on the top lines, over the picture: the result of
 	# the cycle before, then whatever this cycle prints.
-	printf '\033[1;1H%s\033[K\n\033[K' "$LAST_STATUS"
+	printf '\033[1;1H%s\033[K\n\033[K\n\033[K\n\033[K\033[2;1H' "$LAST_STATUS"
 }
 
 dpcd() {	# dpcd <offset> <count> : DPCD bytes as hex, space separated

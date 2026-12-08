@@ -108,7 +108,8 @@ forced power-off finds it unmounted. No other partition is mounted.
 The test runs on the framebuffer console. There the panel is driven at
 10 bpc and the eDP link trains at HBR3, the rate the flicker occurs at. A
 full-screen test picture (or `board/flickerfix/background.jpg`, if present at
-build time) is shown so that flicker can be seen.
+build time) is shown and scrolled sideways, so that flicker can be seen
+(`ANIMATE=no` shows it still).
 
 `board/flickerfix/rootfs-overlay/usr/sbin/flickerfix-test` turns the panel
 off and on, 600 times by default at about 3.5 s per cycle. Each cycle makes
