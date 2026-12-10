@@ -21,10 +21,9 @@ temp() {
 		sort -n | tail -1 | awk '{print int($1 / 1000)}'
 }
 
-{
-	echo "$(cat /sys/class/dmi/id/product_name), kernel $(uname -r)"
-	echo "start: battery $(cat /sys/class/power_supply/BAT*/capacity | head -1)%, $(temp)C"
-} | tee "$out"
+model=$(cat /sys/class/dmi/id/product_name)
+battery=$(cat /sys/class/power_supply/BAT*/capacity)
+echo "$model, kernel $(uname -r), battery $battery%" | tee "$out"
 
 bad=0
 for i in $(seq "$n"); do
