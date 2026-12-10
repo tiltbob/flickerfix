@@ -36,12 +36,13 @@ for i in $(seq "$n"); do
 	kscreen-doctor --dpms on >/dev/null 2>&1
 	sleep 2
 
-	# e.g. "HBR3x4 pass VS=1, PE=2"
-	res=$(sudo dmesg | awk -v m="$mark" 'index($0, m) {f = 1; next} f' |
-		grep -o '[A-Z0-9.]*x[0-9] [A-Za-z ]* VS=[0-9], PE=[0-9]' | tr '\n' ';')
+	# log lines since the mark that look like
+	#   ... [drm:dp_log_training_result] HBR3x4 pass VS=1, PE=2, DS=...
+	res=$(sudo dmesg | sed "1,/$mark/d" | grep 'VS=' |
+		sed 's/.*] //; s/, DS=.*//' | tr '\n' ';')
 
 	flag=
-	if echo "$res" | grep -q 'HBR3x[0-9] pass VS=[0-9], PE=[01]'; then
+	if echo "$res" | grep -q 'HBR3.*PE=[01]'; then
 		flag="  <-- BAD"
 		bad=$((bad + 1))
 	fi
