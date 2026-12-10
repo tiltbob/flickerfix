@@ -47,7 +47,6 @@ for i in $(seq "$n"); do
 	fi
 	echo "$i: ${res:-no training logged} $(temp)C$flag" | tee -a "$out"
 	[ -n "$flag" ] && sleep 15	# time to look for flicker
-	sudo -v
 done
 restore
 
