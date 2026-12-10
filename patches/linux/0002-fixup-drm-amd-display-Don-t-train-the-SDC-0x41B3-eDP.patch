@@ -1,0 +1,117 @@
+From 302a569c30f75ad3517cdeb3053903b9b6fd1802 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 01:04:44 +0000
+Subject: [PATCH 2/2] fixup! drm/amd/display: Don't train the SDC 0x41B3 eDP
+ panel below pre-emphasis level 2
+
+Apply the minimum pre-emphasis at HBR3 only and rename the link field to hbr3_min_pre_emphasis. At HBR2 the panel normally settles at level 1 without errors, and level 2 there was never tested.
+
+Work in progress: to be squashed into the commit above, with its message updated, once the KUnit suite has been rerun and the patched test binary has run on the laptop again. Not built or tested yet.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_019ZwPNdW4VSsFAoMhKoijCu
+---
+ .../drm/amd/display/amdgpu_dm/amdgpu_dm_helpers.c   | 13 +++++++------
+ .../amdgpu_dm/tests/amdgpu_dm_helpers_test.c        |  8 ++++----
+ drivers/gpu/drm/amd/display/dc/dc.h                 |  7 ++++---
+ .../dc/link/protocols/link_dp_training_8b_10b.c     |  3 ++-
+ 4 files changed, 17 insertions(+), 14 deletions(-)
+
+diff --git a/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm_helpers.c b/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm_helpers.c
+index cae893e00403..100b8fa89f84 100644
+--- a/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm_helpers.c
++++ b/drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm_helpers.c
+@@ -140,16 +140,17 @@ STATIC_IFN_KUNIT void apply_edid_quirks(struct dc_link *link, struct edid *edid,
+ 		}
+ 		break;
+ 	/*
+-	 * Workaround for the HP ZBook Ultra G1a 14 OLED panel, which now and
+-	 * then reports channel equalization done at pre-emphasis level 1.
+-	 * The link then runs with symbol errors and the screen flickers until
+-	 * the next link training. Do not train this panel below level 2.
++	 * Workaround for the HP ZBook Ultra G1a 14 OLED panel, which at HBR3
++	 * now and then reports channel equalization done at pre-emphasis
++	 * level 1. The link then runs with symbol errors and the screen
++	 * flickers until the next link training. Do not train this panel
++	 * below level 2 at HBR3. At HBR2 level 1 is where it normally settles.
+ 	 */
+ 	case drm_edid_encode_panel_id('S', 'D', 'C', 0x41B3):
+ 		if (dc_is_embedded_signal(link->connector_signal)) {
+-			drm_dbg_driver(dev, "Min DP pre-emphasis level 2 on panel id %X\n",
++			drm_dbg_driver(dev, "Min DP pre-emphasis level 2 at HBR3 on panel id %X\n",
+ 				       panel_id);
+-			link->min_dp_pre_emphasis = PRE_EMPHASIS_LEVEL2;
++			link->hbr3_min_pre_emphasis = PRE_EMPHASIS_LEVEL2;
+ 		}
+ 		break;
+ 	/* Workaround for monitors that get corrupted by the PHY SSC reduction */
+diff --git a/drivers/gpu/drm/amd/display/amdgpu_dm/tests/amdgpu_dm_helpers_test.c b/drivers/gpu/drm/amd/display/amdgpu_dm/tests/amdgpu_dm_helpers_test.c
+index 1854c036d0ad..7551b96d1e71 100644
+--- a/drivers/gpu/drm/amd/display/amdgpu_dm/tests/amdgpu_dm_helpers_test.c
++++ b/drivers/gpu/drm/amd/display/amdgpu_dm/tests/amdgpu_dm_helpers_test.c
+@@ -221,7 +221,7 @@ static void dm_test_apply_edid_quirks_skip_phy_ssc(struct kunit *test)
+ }
+ 
+ /**
+- * dm_test_apply_edid_quirks_min_pre_emphasis - Test SDC 0x41B3 pre-emphasis quirk
++ * dm_test_apply_edid_quirks_min_pre_emphasis - Test SDC 0x41B3 HBR3 pre-emphasis quirk
+  * @test: The KUnit test context
+  */
+ static void dm_test_apply_edid_quirks_min_pre_emphasis(struct kunit *test)
+@@ -233,11 +233,11 @@ static void dm_test_apply_edid_quirks_min_pre_emphasis(struct kunit *test)
+ 
+ 	link->connector_signal = SIGNAL_TYPE_DISPLAY_PORT;
+ 	apply_edid_quirks(link, edid, &edid_caps);
+-	KUNIT_EXPECT_EQ(test, link->min_dp_pre_emphasis, PRE_EMPHASIS_DISABLED);
++	KUNIT_EXPECT_EQ(test, link->hbr3_min_pre_emphasis, PRE_EMPHASIS_DISABLED);
+ 
+ 	link->connector_signal = SIGNAL_TYPE_EDP;
+ 	apply_edid_quirks(link, edid, &edid_caps);
+-	KUNIT_EXPECT_EQ(test, link->min_dp_pre_emphasis, PRE_EMPHASIS_LEVEL2);
++	KUNIT_EXPECT_EQ(test, link->hbr3_min_pre_emphasis, PRE_EMPHASIS_LEVEL2);
+ }
+ 
+ /**
+@@ -275,7 +275,7 @@ static void dm_test_apply_edid_quirks_unknown_noop(struct kunit *test)
+ 	KUNIT_EXPECT_FALSE(test, edid_caps.panel_patch.remove_sink_ext_caps);
+ 	KUNIT_EXPECT_FALSE(test, edid_caps.panel_patch.disable_colorimetry);
+ 	KUNIT_EXPECT_FALSE(test, link->wa_flags.skip_phy_ssc_reduction);
+-	KUNIT_EXPECT_EQ(test, link->min_dp_pre_emphasis, PRE_EMPHASIS_DISABLED);
++	KUNIT_EXPECT_EQ(test, link->hbr3_min_pre_emphasis, PRE_EMPHASIS_DISABLED);
+ }
+ 
+ /**
+diff --git a/drivers/gpu/drm/amd/display/dc/dc.h b/drivers/gpu/drm/amd/display/dc/dc.h
+index a10ed72ceb7d..f066f05ac8bc 100644
+--- a/drivers/gpu/drm/amd/display/dc/dc.h
++++ b/drivers/gpu/drm/amd/display/dc/dc.h
+@@ -1983,11 +1983,12 @@ struct dc_scratch_space {
+ 	} wa_flags;
+ 	union dc_dp_ffe_preset forced_dp_ffe_preset;
+ 	/*
+-	 * Lowest 8b/10b pre-emphasis level link training may settle on, for
++	 * Lowest pre-emphasis level link training may settle on at HBR3, for
+ 	 * sinks that report channel equalization done at a level that is
+-	 * too low to give an error free link. PRE_EMPHASIS_DISABLED for none.
++	 * too low to give an error free link at that rate.
++	 * PRE_EMPHASIS_DISABLED for none.
+ 	 */
+-	enum dc_pre_emphasis min_dp_pre_emphasis;
++	enum dc_pre_emphasis hbr3_min_pre_emphasis;
+ 	struct link_mst_stream_allocation_table mst_stream_alloc_table;
+ 
+ 	struct dc_link_status link_status;
+diff --git a/drivers/gpu/drm/amd/display/dc/link/protocols/link_dp_training_8b_10b.c b/drivers/gpu/drm/amd/display/dc/link/protocols/link_dp_training_8b_10b.c
+index 751c15ff6b42..fb65789e81fb 100644
+--- a/drivers/gpu/drm/amd/display/dc/link/protocols/link_dp_training_8b_10b.c
++++ b/drivers/gpu/drm/amd/display/dc/link/protocols/link_dp_training_8b_10b.c
+@@ -139,7 +139,8 @@ void decide_8b_10b_training_settings(
+ 	lt_settings->should_set_fec_ready = true;
+ 	lt_settings->disallow_per_lane_settings = true;
+ 	lt_settings->always_match_dpcd_with_hw_lane_settings = true;
+-	lt_settings->min_pre_emphasis = link->min_dp_pre_emphasis;
++	if (link_setting->link_rate >= LINK_RATE_HIGH3)
++		lt_settings->min_pre_emphasis = link->hbr3_min_pre_emphasis;
+ 	lt_settings->lttpr_mode = dp_decide_8b_10b_lttpr_mode(link);
+ 	lt_settings->cr_pattern_time = (uint16_t)get_cr_training_aux_rd_interval(link, link_setting, lt_settings->lttpr_mode);
+ 	dp_hw_to_dpcd_lane_settings(lt_settings, lt_settings->hw_lane_settings, lt_settings->dpcd_lane_settings);
