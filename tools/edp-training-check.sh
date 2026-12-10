@@ -16,7 +16,7 @@ sudo -v || exit 1
 blank_screen() { kscreen-doctor --dpms off >/dev/null 2>&1; }
 restore_screen() { kscreen-doctor --dpms on >/dev/null 2>&1; }
 
-old=$(cat $dbg)
+old=$(sudo cat $dbg)
 restore() { echo "$old" | sudo tee $dbg >/dev/null; restore_screen; }
 trap 'restore; exit 130' INT TERM
 echo 0x100 | sudo tee $dbg >/dev/null	# DP debug: logs training results
