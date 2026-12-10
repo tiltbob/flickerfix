@@ -21,6 +21,14 @@ temp() {
 		sort -n | tail -1 | awk '{print int($1 / 1000)}'
 }
 
+# panel's symbol error counters (DPCD 0x210-0x217): two bytes per lane,
+# low byte first, top bit of the second is a "valid" flag. Reading resets them.
+lane_errors() {
+	set -- $(sudo dd if=/dev/drm_dp_aux0 bs=1 skip=528 count=8 2>/dev/null | od -An -tu1)
+	echo $(( ($2 & 127) * 256 + $1 )) $(( ($4 & 127) * 256 + $3 )) \
+	     $(( ($6 & 127) * 256 + $5 )) $(( ($8 & 127) * 256 + $7 ))
+}
+
 model=$(cat /sys/class/dmi/id/product_name)
 echo "$model, kernel $(uname -r)" | tee "$out"
 
@@ -45,7 +53,11 @@ for i in $(seq "$n"); do
 	fi
 	battery=$(cat /sys/class/power_supply/BAT*/capacity)
 	echo "$i: ${res:-no training logged}, battery $battery%, $(temp)C$flag" | tee -a "$out"
-	[ -n "$flag" ] && sleep 15	# time to look for flicker
+	if [ -n "$flag" ]; then
+		lane_errors >/dev/null
+		sleep 15	# time to look for flicker
+		echo "     errors per lane in 15s: $(lane_errors)" | tee -a "$out"
+	fi
 done
 restore
 
