@@ -1,9 +1,10 @@
 #!/bin/bash
-# Cycle the internal panel off/on under KDE and log what each eDP link
+# Cycle the internal panel off/on and log what each eDP link
 # training ended on. Looking for HBR3 trainings that end at PE < 2.
 #
 # usage: ./edp-training-check.sh [cycles]     (default 600, ~40 min)
-# Run as your user in a Plasma session, no external monitor. Needs sudo.
+# Run as your user in a desktop session, no external monitor. Needs sudo.
+# Set up for KDE Plasma; see blank_screen/restore_screen for other desktops.
 
 n=${1:-600}
 dbg=/sys/module/drm/parameters/debug
@@ -11,8 +12,12 @@ out=edp-training-check-$(date +%Y%m%d-%H%M%S).txt
 
 sudo -v || exit 1
 
+# These two are for KDE Plasma. Change them for your desktop.
+blank_screen() { kscreen-doctor --dpms off >/dev/null 2>&1; }
+restore_screen() { kscreen-doctor --dpms on >/dev/null 2>&1; }
+
 old=$(cat $dbg)
-restore() { echo "$old" | sudo tee $dbg >/dev/null; kscreen-doctor --dpms on >/dev/null 2>&1; }
+restore() { echo "$old" | sudo tee $dbg >/dev/null; restore_screen; }
 trap 'restore; exit 130' INT TERM
 echo 0x100 | sudo tee $dbg >/dev/null	# DP debug: logs training results
 
@@ -36,9 +41,9 @@ bad=0
 for i in $(seq "$n"); do
 	mark="edp-check $$ $i"
 	echo "$mark" | sudo tee /dev/kmsg >/dev/null
-	kscreen-doctor --dpms off >/dev/null 2>&1
+	blank_screen
 	sleep 1
-	kscreen-doctor --dpms on >/dev/null 2>&1
+	restore_screen
 	sleep 2
 
 	# last training result since the mark, e.g.
