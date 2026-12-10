@@ -143,7 +143,7 @@ above with no link errors, BAD otherwise.
   root filesystem overlay with the test script
 - `patches/linux/` - the kernel fix (applied in the `patched` variant only)
 - `tools/` - `edp-training-check.sh`, a standalone check for an installed
-  Linux system (no test binary needed); `flickerfix.sh` (install, run,
+  system running KDE Plasma (no test binary needed); `flickerfix.sh` (install, run,
   fetch results) and
   `qemu-smoke-test.sh` for the binary; scripts used on the installed system
   to find the bug (`flicker-watch-install.sh` collector service,
