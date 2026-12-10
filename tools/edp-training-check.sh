@@ -9,7 +9,6 @@ n=${1:-600}
 dbg=/sys/module/drm/parameters/debug
 out=edp-training-check-$(date +%Y%m%d-%H%M%S).txt
 
-command -v kscreen-doctor >/dev/null || { echo "kscreen-doctor not found" >&2; exit 1; }
 sudo -v || exit 1
 
 old=$(cat $dbg)
