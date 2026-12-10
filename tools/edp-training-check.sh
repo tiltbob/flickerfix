@@ -17,7 +17,7 @@ blank_screen() { kscreen-doctor --dpms off >/dev/null 2>&1; }
 restore_screen() { kscreen-doctor --dpms on >/dev/null 2>&1; }
 
 # keep the machine from suspending while this runs
-systemd-inhibit --what=sleep:idle --why="edp-training-check" sleep infinity &
+systemd-inhibit --what=sleep:idle:handle-lid-switch --why="edp-training-check" sleep infinity &
 inhibit=$!
 
 old=$(sudo cat $dbg)
