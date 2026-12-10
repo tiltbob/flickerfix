@@ -35,13 +35,13 @@ for i in $(seq "$n"); do
 	kscreen-doctor --dpms on >/dev/null 2>&1
 	sleep 2
 
-	# log lines since the mark that look like
+	# last training result since the mark, e.g.
 	#   ... [drm:dp_log_training_result] HBR3x4 pass VS=1, PE=2, DS=...
-	res=$(sudo dmesg | sed "1,/$mark/d" | grep 'VS=' |
-		sed 's/.*] //; s/, DS=.*//' | tr '\n' ';')
+	line=$(sudo dmesg | grep -A 100000 "$mark" | grep 'VS=' | tail -1)
+	res=${line##*] }
 
 	flag=
-	if echo "$res" | grep -q 'HBR3[^;]*PE=[01]'; then
+	if echo "$res" | grep -q 'HBR3.*PE=[01]'; then
 		flag="  <-- BAD"
 		bad=$((bad + 1))
 	fi
