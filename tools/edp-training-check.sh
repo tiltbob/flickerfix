@@ -16,10 +16,6 @@ sudo -v || exit 1
 blank_screen() { kscreen-doctor --dpms off >/dev/null 2>&1; }
 restore_screen() { kscreen-doctor --dpms on >/dev/null 2>&1; }
 
-# keep the machine from suspending until this script exits
-systemd-inhibit --what=sleep:idle:handle-lid-switch --why="edp-training-check" \
-	tail --pid=$$ -f /dev/null &
-
 old=$(sudo cat $dbg)
 restore() { echo "$old" | sudo tee $dbg >/dev/null; restore_screen; }
 trap 'restore; exit 130' INT TERM
