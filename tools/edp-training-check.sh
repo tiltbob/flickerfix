@@ -42,7 +42,7 @@ for i in $(seq "$n"); do
 		sed 's/.*] //; s/, DS=.*//' | tr '\n' ';')
 
 	flag=
-	if echo "$res" | grep -q 'HBR3.*PE=[01]'; then
+	if echo "$res" | grep -q 'HBR3[^;]*PE=[01]'; then
 		flag="  <-- BAD"
 		bad=$((bad + 1))
 	fi
