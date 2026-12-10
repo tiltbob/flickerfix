@@ -22,8 +22,7 @@ temp() {
 }
 
 model=$(cat /sys/class/dmi/id/product_name)
-battery=$(cat /sys/class/power_supply/BAT*/capacity)
-echo "$model, kernel $(uname -r), battery $battery%" | tee "$out"
+echo "$model, kernel $(uname -r)" | tee "$out"
 
 bad=0
 for i in $(seq "$n"); do
@@ -44,7 +43,8 @@ for i in $(seq "$n"); do
 		flag="  <-- BAD"
 		bad=$((bad + 1))
 	fi
-	echo "$i: ${res:-no training logged} $(temp)C$flag" | tee -a "$out"
+	battery=$(cat /sys/class/power_supply/BAT*/capacity)
+	echo "$i: ${res:-no training logged}, battery $battery%, $(temp)C$flag" | tee -a "$out"
 	[ -n "$flag" ] && sleep 15	# time to look for flicker
 done
 restore
