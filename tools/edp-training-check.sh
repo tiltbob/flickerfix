@@ -12,15 +12,13 @@ out=edp-training-check-$(date +%Y%m%d-%H%M%S).txt
 
 sudo -v || exit 1
 
-# These three are for KDE Plasma. Change them for your desktop.
+# These two are for KDE Plasma. Change them for your desktop.
 blank_screen() { kscreen-doctor --dpms off >/dev/null 2>&1; }
 restore_screen() { kscreen-doctor --dpms on >/dev/null 2>&1; }
-no_screen_lock() { kde-inhibit --screenSaver "$@"; }
 
-# keep the machine from suspending or locking until this script exits
-until_exit="tail --pid=$$ -f /dev/null"
-systemd-inhibit --what=sleep:idle:handle-lid-switch --why="edp-training-check" $until_exit &
-no_screen_lock $until_exit &
+# keep the machine from suspending until this script exits
+systemd-inhibit --what=sleep:idle:handle-lid-switch --why="edp-training-check" \
+	tail --pid=$$ -f /dev/null &
 
 old=$(sudo cat $dbg)
 restore() { echo "$old" | sudo tee $dbg >/dev/null; restore_screen; }
