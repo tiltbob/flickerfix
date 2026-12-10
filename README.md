@@ -142,7 +142,9 @@ above with no link errors, BAD otherwise.
 - `board/flickerfix/` - kernel and BusyBox config fragments, build hooks,
   root filesystem overlay with the test script
 - `patches/linux/` - the kernel fix (applied in the `patched` variant only)
-- `tools/` - `flickerfix.sh` (install, run, fetch results) and
+- `tools/` - `edp-training-check.sh`, a standalone check for an installed
+  Linux system (no test binary needed); `flickerfix.sh` (install, run,
+  fetch results) and
   `qemu-smoke-test.sh` for the binary; scripts used on the installed system
   to find the bug (`flicker-watch-install.sh` collector service,
   `flicker-test.sh`)
